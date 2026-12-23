@@ -24,18 +24,19 @@ describe('normal npm peer resolution for DSH 0.2.x/0.3.x and Cordis 4.x', () => 
     '0.3.0',
     '0.3.1-rc.1',
     '0.3.2-rc.1',
+    '0.4.0-alpha.1',
   ])('accepts @deepseek-ai/dsh-tools@%s without includePrerelease bypass', version => {
     expect(semver.satisfies(version, toolsRange)).toBe(true)
   })
 
-  it.each(['0.1.9', '0.4.0', '0.4.0-alpha.1'])(
+  it.each(['0.1.9', '0.4.0', '0.4.0-alpha.2'])(
     'strictly rejects out-of-band @deepseek-ai/dsh-tools@%s',
     version => {
       expect(semver.satisfies(version, toolsRange)).toBe(false)
     },
   )
 
-  it.each(['4.0.1', '4.0.4', '4.0.5-alpha.1', '4.1.0', '4.2.0-alpha.1', '4.2.0'])(
+  it.each(['4.0.1', '4.0.4', '4.0.5-alpha.1', '4.1.0', '4.2.0-alpha.1', '4.2.0', '4.2.2-alpha.3'])(
     'accepts @deepseek-ai/cordis@%s without includePrerelease bypass',
     version => {
       expect(semver.satisfies(version, cordisRange)).toBe(true)

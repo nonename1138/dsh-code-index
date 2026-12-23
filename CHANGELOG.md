@@ -2,7 +2,11 @@
 
 All notable changes to dsh-code-index are documented here.
 
-## Unreleased
+## 0.14.3-review.2
+
+- Admit the exact DSH tool host 0.4.0-alpha.1 and its Cordis 4.2.2-alpha.3 peer. No new claim for subsequent alpha or stable DSH versions.
+
+## 0.14.3-review.1
 
 - Verify cached source against the working tree before reusing index rows or showing current-source excerpts. The derived index schema changes from v5 to v6; older caches are rebuilt.
 - Preserve distinct call sites, resolve explicit JS/TS exports and shadowing more precisely, and reuse derived reference data for unchanged host-owned snapshots.
