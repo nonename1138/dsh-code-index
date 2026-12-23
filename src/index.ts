@@ -305,13 +305,13 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
     // than reading it once at load (which can precede its availability).
     if (ctx.inject) {
       const injected = ctx.inject(['settings'], (settingsCtx) => {
-        const dispose = registerSettings(
+        // The policy targets this plugin but lives only as long as its provider.
+        settingsCtx.effect(() => registerSettings(
           (name) => settingsCtx.get!(name),
           pluginConfig,
           (resolved) => updateConfig(resolved),
-          settingsCtx.fiber,
-        )
-        if (dispose) disposers.push(dispose)
+          ctx.fiber,
+        ))
       })
       if (typeof injected === 'function') disposers.push(injected as () => void)
     }
