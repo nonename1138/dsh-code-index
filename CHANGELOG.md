@@ -2,6 +2,10 @@
 
 All notable changes to dsh-code-index are documented here.
 
+## 0.14.3-review.3
+
+- Open settings from the plugin component on DSH 0.4.0-alpha.1. Validate the map size, save related edits together and retain conflicting edits for review. Bind live settings to the plugin instance.
+
 ## 0.14.3-review.2
 
 - Admit the exact DSH tool host 0.4.0-alpha.1 and its Cordis 4.2.2-alpha.3 peer. No new claim for subsequent alpha or stable DSH versions.

@@ -8,7 +8,8 @@
  * a dependency on a synchronized client-package version.
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { editSetting, saveSettings, settingsView, type SettingsDraft, type SettingsInputs, type SettingsScope } from './settings-editor.js'
 import { asImpactXray, ImpactXrayCard, XrayFallback } from './impact-xray.js'
 import { XRAY_EN, XRAY_ZH, type XrayLocaleStore } from './xray-locales.js'
 
@@ -20,33 +21,10 @@ interface ClientContextLike {
     register(entry: Record<string, unknown>, component: (props: never) => ReactNode): () => void
   }
   inject?(deps: string[], run: (ctx: ClientContextLike) => void): unknown
-  settingsScope?: { bind(spec: { namespace: string }): SettingsScopeLike<CodeIndexSettings> }
-  configForms?: { get(id: string): SettingsScopeLike<CodeIndexSettings> | undefined }
+  settingsScope?: { bind(spec: { namespace: string }): SettingsScope }
+  configForms?: { get(id: string): SettingsScope | undefined }
   locale?: { register(namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }): () => void
     getSnapshot?(): { active?: string }; subscribe?(listener: () => void): () => void }
-}
-
-interface SettingsSnapshot<T> {
-  status: 'loading' | 'ready' | 'unavailable'
-  value: T | undefined
-  writable: boolean
-}
-
-interface SettingsScopeLike<T> {
-  getSnapshot(): SettingsSnapshot<T>
-  subscribe(listener: () => void): () => void
-  set(field: string, value: unknown): Promise<void>
-  unset(field: string): Promise<void>
-}
-
-interface CodeIndexSettings {
-  excludeDirs?: string[]
-  mapTopFiles?: number
-  mapMaxChars?: number
-  mapTtlMs?: number
-  autoInject?: boolean
-  codeHealth?: boolean
-  toolSurface?: 'full' | 'compact'
 }
 
 interface ToolCallHead {
@@ -200,7 +178,7 @@ const CARD_CSS = `
 .dci-input:focus-visible{border-color:var(--dsw-alias-brand-primary);outline:none}
 .dci-input:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .dci-check{width:16px;height:16px;flex:0 0 auto;accent-color:var(--dsw-alias-brand-primary)}
-.dci-hint{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:1.5}
+.dci-hint{color:var(--dsw-alias-label-secondary);margin:0;font-size:12px;line-height:1.5}
 .dci-footer{border-top:1px solid var(--dsw-alias-border-l2);justify-content:flex-end;align-items:center;gap:8px;padding:12px 0 4px;display:flex}
 .dci-discard,.dci-save{appearance:none;font:inherit;cursor:pointer;border:1px solid transparent;border-radius:8px;padding:5px 14px;font-size:13px;line-height:1.5}
 .dci-discard{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);background:0 0}
@@ -212,68 +190,64 @@ const CARD_CSS = `
 const CHEVRON_PATH =
   'M11.8486 5.5L11.4238 5.92383L8.69727 8.65137C8.44157 8.90706 8.21562 9.13382 8.01172 9.29785C7.79912 9.46883 7.55595 9.61756 7.25 9.66602C7.08435 9.69222 6.91565 9.69222 6.75 9.66602C6.44405 9.61756 6.20088 9.46883 5.98828 9.29785C5.78438 9.13382 5.55843 8.90706 5.30273 8.65137L2.57617 5.92383L2.15137 5.5L3 4.65137L3.42383 5.07617L6.15137 7.80273C6.42595 8.07732 6.59876 8.24849 6.74023 8.3623C6.87291 8.46904 6.92272 8.47813 6.9375 8.48047C6.97895 8.48703 7.02105 8.48703 7.0625 8.48047C7.07728 8.47813 7.12709 8.46904 7.25977 8.3623C7.40124 8.24849 7.57405 8.07732 7.84863 7.80273L10.5762 5.07617L11 4.65137L11.8486 5.5Z'
 
-const SETTINGS_DEFAULTS = { autoInject: true, codeHealth: false, mapTopFiles: 24 }
-const SETTINGS_FIELDS = ['autoInject', 'codeHealth', 'mapTopFiles'] as const
-
 /** Settings card for `code-index`, laid out like the first-party plugin cards. */
 export const SETTINGS_EN = {
   collapse: 'Collapse settings', expand: 'Expand settings',
   description: 'Project-aware live structural context: symbol search, repo map, and call graph.',
   autoInject: 'Inject repo map', autoInjectHint: 'Add a compact ranked map of the current project to the system prompt.',
-  codeHealth: 'Code health tool', codeHealthHint: 'Register code_health for dependency cycles and orphan modules (restart required).',
+  codeHealth: 'Code health tool', codeHealthHint: 'Register code_health for dependency cycles and orphan modules.',
   mapFiles: 'Map files', mapFilesHint: 'Maximum number of files shown in each repo map.',
+  invalidMapFiles: 'Enter a positive whole number using digits only (for example, 24).',
   discard: 'Discard changes', save: 'Save', unavailable: 'Settings service unavailable.',
+  loading: 'Loading settings…', readOnly: 'These settings are read-only.',
+  matched: 'Your edits already match the current settings.',
+  saving: 'Saving…', saved: 'Changes saved.', failed: 'Changes could not be saved. Your edits are kept. Review them and try again.',
 }
 export const SETTINGS_ZH = {
   collapse: '收起设置', expand: '展开设置',
   description: '项目感知的实时结构化上下文：符号搜索、仓库地图与调用图。',
   autoInject: '自动注入仓库地图', autoInjectHint: '把当前项目的精简排名地图注入系统提示词。',
-  codeHealth: '代码健康工具', codeHealthHint: '注册 code_health 工具，报告环依赖与孤儿模块（重启后生效）。',
+  codeHealth: '代码健康工具', codeHealthHint: '注册 code_health 工具，报告环依赖与孤儿模块。',
   mapFiles: '地图文件数', mapFilesHint: '仓库地图中最多展示的文件数。',
+  invalidMapFiles: '请用数字输入大于 0 的整数，例如 24。',
   discard: '放弃修改', save: '保存', unavailable: '设置服务不可用。',
+  loading: '正在加载设置…', readOnly: '当前设置为只读。',
+  matched: '你的修改与当前设置一致。',
+  saving: '正在保存…', saved: '已保存。', failed: '保存失败，已保留修改。请核对后重试。',
 }
 
-function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSettings>; t?: (key: string) => string }): ReactNode {
-  const scope = props.scope ?? null
+interface SettingsProps {
+  scope?: SettingsScope
+  t?: (key: string) => string
+  view?: 'summary' | 'page'
+}
+
+function CodeIndexSettingsPage(props: SettingsProps): ReactNode {
+  if (props.view === 'summary') return props.t?.('description') ?? SETTINGS_EN.description
+  return <CodeIndexSettingsCard {...props} />
+}
+
+function CodeIndexSettingsCard(props: SettingsProps): ReactNode {
+  const { scope } = props
   const t = props.t ?? ((key: string) => SETTINGS_EN[key as keyof typeof SETTINGS_EN] ?? key)
-  const [open, setOpen] = useState(false)
-  const [snapshot, setSnapshot] = useState<SettingsSnapshot<CodeIndexSettings> | null>(
-    scope ? scope.getSnapshot() : null,
-  )
-  const [draft, setDraft] = useState<CodeIndexSettings | null>(null)
-
-  useEffect(() => {
-    if (!scope) return
-    setSnapshot(scope.getSnapshot())
-    return scope.subscribe(() => setSnapshot(scope.getSnapshot()))
-  }, [scope])
-
-  const resolved = snapshot?.value ?? {}
-  const form: CodeIndexSettings = { ...SETTINGS_DEFAULTS, ...resolved, ...draft }
-  const writable = snapshot?.writable ?? false
-  const changed = (key: (typeof SETTINGS_FIELDS)[number]): boolean =>
-    form[key] !== (resolved[key] ?? SETTINGS_DEFAULTS[key])
-  const dirty = draft !== null && SETTINGS_FIELDS.some(changed)
-
-  const edit = (key: (typeof SETTINGS_FIELDS)[number], value: string | number | boolean): void => {
-    setDraft({ ...form, [key]: value })
+  const page = props.view === 'page'
+  const Container = page ? 'section' : 'li'
+  const [open, setOpen] = useState(page)
+  const subscribe = useCallback((notify: () => void) => scope?.subscribe(notify) ?? (() => {}), [scope])
+  const snapshot = useSyncExternalStore(subscribe, () => scope?.getSnapshot())
+  const [draft, setDraft] = useState<SettingsDraft>({ values: {} })
+  const { form, writable, dirty, mapFilesText, invalidMapFiles, canSave } = settingsView(snapshot, draft)
+  const edit = <K extends keyof SettingsInputs,>(key: K, value: SettingsInputs[K]): void => {
+    setDraft(previous => editSetting(snapshot, previous, key, value))
   }
-  const save = (): void => {
-    if (!scope) return
-    for (const key of SETTINGS_FIELDS) {
-      if (changed(key)) {
-        scope.set(key, form[key]).catch((error: unknown) => {
-          console.error('[dsh-code-index] settings save failed', error)
-        })
-      }
-    }
-    setDraft(null)
-  }
+  const message = snapshot?.status === 'loading' ? 'loading'
+    : snapshot?.status !== 'ready' ? 'unavailable'
+    : !snapshot.writable ? 'readOnly' : draft.feedback
 
   return (
-    <li className={open ? 'dci-card dci-cardOpen' : 'dci-card'}>
+    <Container className={open ? 'dci-card dci-cardOpen' : 'dci-card'}>
       <style>{CARD_CSS}</style>
-      <button
+      {page ? null : <button
         type="button"
         className="dci-header"
         aria-expanded={open}
@@ -287,7 +261,7 @@ function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSetti
         <svg className={open ? 'dci-chevron dci-chevronOpen' : 'dci-chevron'} width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d={CHEVRON_PATH} fill="currentColor" />
         </svg>
-      </button>
+      </button>}
       {open ? (
         <div className="dci-body">
           <div className="dci-field">
@@ -295,6 +269,7 @@ function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSetti
             <label className="dci-label" htmlFor="dci-auto-inject">{t('autoInject')}</label>
               <input
                 id="dci-auto-inject"
+                aria-describedby="dci-auto-inject-hint"
                 className="dci-check"
                 type="checkbox"
                 checked={form.autoInject}
@@ -302,13 +277,14 @@ function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSetti
                 onChange={(event) => { edit('autoInject', event.target.checked) }}
               />
             </div>
-            <p className="dci-hint">{t('autoInjectHint')}</p>
+            <p id="dci-auto-inject-hint" className="dci-hint">{t('autoInjectHint')}</p>
           </div>
           <div className="dci-field">
             <div className="dci-head">
             <label className="dci-label" htmlFor="dci-code-health">{t('codeHealth')}</label>
               <input
                 id="dci-code-health"
+                aria-describedby="dci-code-health-hint"
                 className="dci-check"
                 type="checkbox"
                 checked={form.codeHealth}
@@ -316,7 +292,7 @@ function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSetti
                 onChange={(event) => { edit('codeHealth', event.target.checked) }}
               />
             </div>
-            <p className="dci-hint">{t('codeHealthHint')}</p>
+            <p id="dci-code-health-hint" className="dci-hint">{t('codeHealthHint')}</p>
           </div>
           <div className="dci-field">
             <div className="dci-head">
@@ -327,22 +303,31 @@ function CodeIndexSettingsCard(props: { scope?: SettingsScopeLike<CodeIndexSetti
               className="dci-input"
               type="text"
               inputMode="numeric"
-              value={String(form.mapTopFiles)}
+              value={mapFilesText}
+              aria-invalid={invalidMapFiles}
+              aria-describedby={invalidMapFiles ? 'dci-map-files-error' : 'dci-map-files-hint'}
               disabled={!writable}
-              onChange={(event) => { edit('mapTopFiles', Number(event.target.value)) }}
+              onChange={(event) => { edit('mapTopFiles', event.target.value) }}
             />
-            <p className="dci-hint">{t('mapFilesHint')}</p>
+            <p id="dci-map-files-hint" className="dci-hint">{t('mapFilesHint')}</p>
+            {invalidMapFiles && <p id="dci-map-files-error" className="dci-hint" role="alert">{t('invalidMapFiles')}</p>}
           </div>
+          {message && <p id="dci-status" className="dci-hint" role={message === 'failed' ? 'alert' : 'status'}>{t(message)}</p>}
           <div className="dci-footer">
-            <button type="button" className="dci-discard" disabled={!dirty || !writable} onClick={() => { setDraft(null) }}>
+            <button type="button" className="dci-discard" disabled={!dirty || !writable} onClick={() => { setDraft({ values: {} }) }}>
               {t('discard')}
             </button>
-            <button type="button" className="dci-save" disabled={!dirty || !writable} onClick={save}>{t('save')}</button>
+            <button
+              type="button" className="dci-save" disabled={!canSave}
+              aria-describedby={invalidMapFiles ? 'dci-map-files-error' : message ? 'dci-status' : undefined}
+              onClick={() => { void saveSettings(scope, draft, setDraft) }}
+            >
+              {t('save')}
+            </button>
           </div>
         </div>
       ) : null}
-      {scope ? null : <p className="dci-hint" style={{ padding: '0 16px 12px' }}>{t('unavailable')}</p>}
-    </li>
+    </Container>
   )
 }
 
@@ -386,11 +371,19 @@ export function apply(ctx: ClientContextLike): void {
     }
   })
 
-  // New DSH exposes per-plugin volatile config forms and the plugin settings
-  // tab. Keep the prior settingsScope slot for clients that still provide it.
+  // Config forms use the composition row id, including for a bundled plugin.
   ctx.inject?.(['configForms'], (configured) => {
-    const form = configured.configForms?.get('dsh-code-index') ?? configured.configForms?.get('code-index')
+    const form = configured.configForms?.get('code-index')
     if (!form) return
+    configured.slots.inject('plugins.row.config', function* () {
+      yield configured.slots.register({
+        name: 'plugins.row.config',
+        key: 'dsh-code-index#code-index',
+        locale: 'settings.codeIndex',
+        inject: () => ({ scope: form }),
+      }, CodeIndexSettingsPage)
+    })
+    // Compatibility for hosts that still declare the old settings slot.
     configured.slots.inject('settings.plugins.tab', function* () {
       yield configured.slots.register(
         {
