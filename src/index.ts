@@ -222,7 +222,7 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
     let mounted = true
     // The section API is synchronous. Keep one stale-while-refresh entry per
     // cwd and render each immutable index once per effective configuration.
-    type MapEntry = { at: number; text: string; pending: Set<string | undefined>; latest?: object }
+    type MapEntry = { at: number; text: string; pending: Set<string | undefined>; seq: number; publishedSeq: number }
     const maps = new Map<string, MapEntry>()
     let rendered = new WeakMap<RepoIndex, string>()
     const registrations = new Map<string, () => void>()
@@ -235,22 +235,23 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
       const rawId = session?.header?.id ?? session?.id
       const sessionId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
       const key = cacheKeyForRoot(base)
-      const entry: MapEntry = maps.get(key) ?? { at: -Infinity, text: '', pending: new Set() }
+      const entry: MapEntry = maps.get(key) ?? { at: -Infinity, text: '', pending: new Set(), seq: 0, publishedSeq: 0 }
       maps.delete(key)
       maps.set(key, entry)
       if (maps.size > 4) maps.delete(maps.keys().next().value!)
       if (Date.now() - entry.at >= getConfig().mapTtlMs && !entry.pending.has(sessionId)) {
         // Different sessions still register their repository association, even
         // when their lookups share one underlying index and one rendered map.
-        const request = entry.latest = {}
+        const seq = ++entry.seq
         entry.pending.add(sessionId)
         void (async () => {
+          let failed = false
           let text = ''
           try {
             const root = await findRepoRoot(base)
             if (!root || maps.get(key) !== entry) return
             const index = await repoContexts.get(root, false, { sessionId, cwd: base })
-            if (maps.get(key) !== entry || entry.latest !== request) return
+            if (maps.get(key) !== entry || seq < entry.publishedSeq) return
             const cached = rendered.get(index)
             if (cached !== undefined) { text = cached; return }
             const cfg = getConfig()
@@ -259,11 +260,18 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
             rendered.set(index, text)
           } catch {
             // A project map is optional; an indexing error must not block the prompt.
+            failed = true
           } finally {
             entry.pending.delete(sessionId)
-            if (maps.get(key) === entry && entry.latest === request) {
-              entry.text = text
-              entry.at = Date.now()
+            if (maps.get(key) === entry) {
+              if (!failed && seq >= entry.publishedSeq) {
+                entry.publishedSeq = seq
+                entry.text = text
+                entry.at = Date.now()
+              } else if (failed && entry.pending.size === 0) {
+                // Preserve any existing stale map on failure while backing off retries.
+                entry.at = Date.now()
+              }
             }
           }
         })()

@@ -744,9 +744,19 @@ function resolveCallTargetsFor(
       }
     }
     if (namespaceHits.length) {
-      const meta = new Map(namespaceHits.map(hit => [hit.symbol.id, {
-        via: formatResolutionVia(hit.aliasVia, hit.reexportDepth), ambiguousAlias: hit.ambiguousAlias,
-      }]))
+      const bestById = new Map<SymbolId, ExportedMatch>()
+      for (const hit of namespaceHits) {
+        const prev = bestById.get(hit.symbol.id)
+        if (!prev || hit.reexportDepth < prev.reexportDepth) bestById.set(hit.symbol.id, hit)
+      }
+      const meta = new Map<SymbolId, { via?: string; ambiguousAlias?: boolean }>()
+      for (const [id, hit] of bestById) {
+        const via = formatResolutionVia(hit.aliasVia, hit.reexportDepth)
+        meta.set(id, {
+          ...(via ? { via } : {}),
+          ...(hit.ambiguousAlias ? { ambiguousAlias: true } : {}),
+        })
+      }
       return toEdgesWithMeta(namespaceHits.map(h => h.symbol), call, file.path, 'namespace-import', 'import-scoped', maxCandidates, meta)
     }
   }

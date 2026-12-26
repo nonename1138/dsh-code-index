@@ -9,6 +9,7 @@
 
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type {
   OhPackageScope,
   PackageExportsScope,
@@ -657,7 +658,7 @@ export async function loadResolutionConfig(
   )
 
   const result = { configFiles, tsConfigs, packageExports, ohPackages, workspacePackages }
-  return previous && JSON.stringify(result) === JSON.stringify(previous) ? previous : result
+  return previous && isDeepStrictEqual(result, previous) ? previous : result
 }
 
 /* -------------------------------------------------------------------------- */

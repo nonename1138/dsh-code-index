@@ -1146,6 +1146,7 @@ function recordModuleExports(root: Node, symbols: SymbolInfo[], drafts: SymbolDr
     if (symbol.scope.length) continue
     let wrapper = drafts[i]!.node.parent
     if (wrapper?.type === 'lexical_declaration' || wrapper?.type === 'variable_declaration') wrapper = wrapper.parent
+    if (wrapper?.type === 'ambient_declaration') wrapper = wrapper.parent
     // A block-scoped function is not a top-level local export binding.
     if (wrapper?.type !== 'program' && !(wrapper?.type === 'export_statement' && wrapper.parent?.type === 'program')) continue
     const list = byLocal.get(symbol.name)

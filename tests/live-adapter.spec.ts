@@ -102,3 +102,23 @@ it('does not publish a map completed under an obsolete config', async () => {
     expect(h.render('a')).toContain('Project: /new')
   } finally { h.dispose() }
 })
+
+it('preserves a valid or concurrent map when a later concurrent refresh fails', async () => {
+  const ok = gate<RepoIndex>()
+  let fail!: (error: Error) => void
+  const failed = new Promise<RepoIndex>((_, reject) => { fail = reject })
+  const get = vi.spyOn(RepoContextManager.prototype, 'get')
+    .mockReturnValueOnce(ok.promise)
+    .mockReturnValueOnce(failed)
+  const h = host({ externalWatch: false, mapTtlMs: 60_000 })
+  try {
+    expect(h.render('session-a')).toBe('')
+    expect(h.render('session-b')).toBe('')
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    fail(new Error('transient io failure'))
+    await failed.catch(() => {})
+    ok.resolve(snapshot('/healthy'))
+    await vi.waitFor(() => expect(h.render('session-a')).toContain('Project: /healthy'))
+    expect(h.render('session-b')).toContain('Project: /healthy')
+  } finally { h.dispose() }
+})

@@ -88,4 +88,16 @@ describe('nearest binding and explicit CommonJS exports', () => {
     expect(edges.filter(e => e.from === 'main' && e.resolution === 'exact').map(e => [e.name, e.target.name]))
       .toEqual([['a', 'one'], ['b', 'two']])
   })
+
+  it('records exportNames for ambient declare exports and alias clauses', async () => {
+    const { rows, edges } = await graphFor({
+      'ambient.ts': 'export declare class Client {}\ndeclare class Internal {}\nexport { Internal as Exposed };\n',
+      'use.ts': "import { Client, Exposed } from './ambient'; function main() { new Client(); new Exposed(); }",
+    })
+    const decls = rows.find(f => f.path === 'ambient.ts')!.symbols
+    expect(decls.find(s => s.name === 'Client')?.exportNames).toEqual(['Client'])
+    expect(decls.find(s => s.name === 'Internal')?.exportNames).toEqual(['Exposed'])
+    expect(edges.filter(e => e.from === 'main' && e.resolution === 'exact').map(e => [e.name, e.target.name]))
+      .toEqual([['Client', 'Client'], ['Exposed', 'Internal']])
+  })
 })
